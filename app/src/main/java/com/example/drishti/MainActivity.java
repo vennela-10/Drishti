@@ -48,11 +48,16 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-
 public class MainActivity extends AppCompatActivity {
 
-
     private static final String TAG = "DRISHTI_DETECTION";
+
+    // Teachable Machine image models are usually 224x224
+    private static final int IMAGE_SIZE = 224;
+
+    // For Teachable Machine floating models (MobileNet-based), normalize to [-1, 1]
+    private static final float IMAGE_MEAN = 127.5f;
+    private static final float IMAGE_STD = 127.5f;
 
     private PreviewView previewView;
     private Button btnStart;
@@ -60,7 +65,7 @@ public class MainActivity extends AppCompatActivity {
     private ExecutorService cameraExecutor;
 
     private Interpreter tflite;
-    private List<String> labels = new ArrayList<>();
+    private final List<String> labels = new ArrayList<>();
 
     private TextToSpeech tts;
 
@@ -86,9 +91,7 @@ public class MainActivity extends AppCompatActivity {
         loadLabels();
 
         btnStart.setOnClickListener(v -> {
-
             if (!started) {
-
                 started = true;
 
                 vibrate();
@@ -104,10 +107,7 @@ public class MainActivity extends AppCompatActivity {
     // ================= Permission =================
 
     private void checkPermission() {
-
-        if (ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.CAMERA)
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
 
             ActivityCompat.requestPermissions(
@@ -115,9 +115,7 @@ public class MainActivity extends AppCompatActivity {
                     new String[]{Manifest.permission.CAMERA},
                     CAMERA_PERMISSION
             );
-
         } else {
-
             startCamera();
         }
     }
@@ -125,9 +123,7 @@ public class MainActivity extends AppCompatActivity {
     // ================= TTS =================
 
     private void initTTS() {
-
         tts = new TextToSpeech(this, status -> {
-
             if (status == TextToSpeech.SUCCESS) {
                 tts.setLanguage(Locale.US);
             }
@@ -135,9 +131,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void speak(String text) {
-
         long now = System.currentTimeMillis();
 
+        // Prevent speaking too frequently
         if (now - lastSpoken < 3000) return;
 
         lastSpoken = now;
@@ -150,21 +146,17 @@ public class MainActivity extends AppCompatActivity {
     // ================= Vibrate =================
 
     private void vibrate() {
-
-        Vibrator vibrator =
-                (Vibrator) getSystemService(VIBRATOR_SERVICE);
+        Vibrator vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
 
         if (vibrator != null) {
-
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-
                 vibrator.vibrate(
                         VibrationEffect.createOneShot(
                                 200,
-                                VibrationEffect.DEFAULT_AMPLITUDE));
-
+                                VibrationEffect.DEFAULT_AMPLITUDE
+                        )
+                );
             } else {
-
                 vibrator.vibrate(200);
             }
         }
@@ -173,29 +165,25 @@ public class MainActivity extends AppCompatActivity {
     // ================= Model =================
 
     private void loadModel() {
-
         try {
-
             MappedByteBuffer buffer = loadModelFile();
             tflite = new Interpreter(buffer);
 
-
             Log.d(TAG, "TensorFlow Lite Model Loaded Successfully");
 
+            // Optional debug logs
+            int[] inShape = tflite.getInputTensor(0).shape();   // e.g., [1,224,224,3]
+            int[] outShape = tflite.getOutputTensor(0).shape(); // e.g., [1,numClasses]
+            Log.d(TAG, "Input shape: " + java.util.Arrays.toString(inShape));
+            Log.d(TAG, "Output shape: " + java.util.Arrays.toString(outShape));
 
         } catch (Exception e) {
-            Log.e(TAG, "Model Load Failed");
-
-            e.printStackTrace();
-
-            Toast.makeText(this,
-                    "Model load failed",
-                    Toast.LENGTH_LONG).show();
+            Log.e(TAG, "Model Load Failed", e);
+            Toast.makeText(this, "Model load failed", Toast.LENGTH_LONG).show();
         }
     }
 
     private MappedByteBuffer loadModelFile() throws IOException {
-
         FileInputStream input =
                 new FileInputStream(
                         getAssets()
@@ -217,29 +205,27 @@ public class MainActivity extends AppCompatActivity {
         return channel.map(
                 FileChannel.MapMode.READ_ONLY,
                 start,
-                length);
+                length
+        );
     }
 
     private void loadLabels() {
-
         try {
-
             BufferedReader reader =
                     new BufferedReader(
                             new InputStreamReader(
                                     getAssets().open("labels.txt")));
 
             String line;
-
             while ((line = reader.readLine()) != null) {
-                labels.add(line);
+                labels.add(line.trim());
             }
 
             reader.close();
+            Log.d(TAG, "Labels loaded: " + labels.size());
 
         } catch (Exception e) {
-
-            e.printStackTrace();
+            Log.e(TAG, "Failed to load labels", e);
         }
     }
 
@@ -247,34 +233,26 @@ public class MainActivity extends AppCompatActivity {
 
     @OptIn(markerClass = ExperimentalGetImage.class)
     private void startCamera() {
-
         runOnUiThread(() -> btnStart.setVisibility(View.GONE));
 
         ListenableFuture<ProcessCameraProvider> future =
                 ProcessCameraProvider.getInstance(this);
 
         future.addListener(() -> {
-
             try {
-
                 ProcessCameraProvider provider = future.get();
 
-                Preview preview =
-                        new Preview.Builder().build();
-
-                preview.setSurfaceProvider(
-                        previewView.getSurfaceProvider());
+                Preview preview = new Preview.Builder().build();
+                preview.setSurfaceProvider(previewView.getSurfaceProvider());
 
                 ImageAnalysis analysis =
                         new ImageAnalysis.Builder()
-                                .setTargetResolution(new Size(224, 224))
+                                .setTargetResolution(new Size(IMAGE_SIZE, IMAGE_SIZE))
                                 .setBackpressureStrategy(
                                         ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                 .build();
 
-                analysis.setAnalyzer(
-                        cameraExecutor,
-                        this::analyzeImage);
+                analysis.setAnalyzer(cameraExecutor, this::analyzeImage);
 
                 provider.unbindAll();
 
@@ -282,13 +260,12 @@ public class MainActivity extends AppCompatActivity {
                         this,
                         CameraSelector.DEFAULT_BACK_CAMERA,
                         preview,
-                        analysis);
+                        analysis
+                );
 
             } catch (Exception e) {
-
-                e.printStackTrace();
+                Log.e(TAG, "Camera start failed", e);
             }
-
         }, ContextCompat.getMainExecutor(this));
     }
 
@@ -296,9 +273,6 @@ public class MainActivity extends AppCompatActivity {
 
     @ExperimentalGetImage
     private void analyzeImage(ImageProxy proxy) {
-
-        Log.d(TAG, "Analyzing Frame...");
-
         Image image = proxy.getImage();
 
         if (image == null || tflite == null || labels.isEmpty()) {
@@ -313,57 +287,53 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        Bitmap resized =
-                Bitmap.createScaledBitmap(bitmap, 224, 224, true);
+        Bitmap resized = Bitmap.createScaledBitmap(bitmap, IMAGE_SIZE, IMAGE_SIZE, true);
 
-        byte[][][][] input =
-                new byte[1][224][224][3];
+        // FLOATING MODEL INPUT: float[1][224][224][3]
+        float[][][][] input = new float[1][IMAGE_SIZE][IMAGE_SIZE][3];
 
-        for (int y = 0; y < 224; y++) {
-            for (int x = 0; x < 224; x++) {
-
+        for (int y = 0; y < IMAGE_SIZE; y++) {
+            for (int x = 0; x < IMAGE_SIZE; x++) {
                 int px = resized.getPixel(x, y);
 
-                input[0][y][x][0] = (byte) ((px >> 16) & 0xFF);
-                input[0][y][x][1] = (byte) ((px >> 8) & 0xFF);
-                input[0][y][x][2] = (byte) (px & 0xFF);
+                float r = (px >> 16) & 0xFF;
+                float g = (px >> 8) & 0xFF;
+                float b = px & 0xFF;
+
+                // Normalize to [-1, 1] for Teachable Machine MobileNet-style models
+                input[0][y][x][0] = (r - IMAGE_MEAN) / IMAGE_STD;
+                input[0][y][x][1] = (g - IMAGE_MEAN) / IMAGE_STD;
+                input[0][y][x][2] = (b - IMAGE_MEAN) / IMAGE_STD;
             }
         }
 
         int outputSize = tflite.getOutputTensor(0).shape()[1];
 
-        byte[][] output = new byte[1][outputSize];
-
-
+        // FLOATING MODEL OUTPUT: float[1][numClasses]
+        float[][] output = new float[1][outputSize];
 
         try {
-            Log.d(TAG, "Running TensorFlow Lite Model");
             tflite.run(input, output);
 
-
             int max = 0;
-
-            for (int i = 1; i < labels.size(); i++) {
-
-                if ((output[0][i] & 0xFF) > (output[0][max] & 0xFF)) {
-
+            for (int i = 1; i < outputSize; i++) {
+                if (output[0][i] > output[0][max]) {
                     max = i;
                 }
             }
 
-            String detectedLabel = labels.get(max);
-            float confidence = (output[0][max] & 0xFF) / 255.0f;
+            String detectedLabel = (max < labels.size()) ? labels.get(max) : "Unknown";
+            float confidence = output[0][max];
 
+            Log.d(TAG, "Detection Result: " + detectedLabel + " | Confidence: " + confidence);
 
-            Log.d(TAG, "Detection Result: " + detectedLabel +
-                    " | Confidence: " + confidence);
-
-            speak("This is " + detectedLabel);
-
+            // Optional threshold (avoid speaking low-confidence predictions)
+            if (confidence >= 0.70f) {
+                speak("This is " + detectedLabel);
+            }
 
         } catch (Exception e) {
-            Log.e(TAG, "Detection Error: " + e.getMessage());
-            e.printStackTrace();
+            Log.e(TAG, "Detection Error: " + e.getMessage(), e);
         }
 
         proxy.close();
@@ -372,11 +342,8 @@ public class MainActivity extends AppCompatActivity {
     // ================= YUV to Bitmap =================
 
     private Bitmap yuvToBitmap(Image image) {
-
         try {
-
-            ByteArrayOutputStream out =
-                    new ByteArrayOutputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
 
             byte[] y = new byte[image.getPlanes()[0].getBuffer().remaining()];
             byte[] u = new byte[image.getPlanes()[1].getBuffer().remaining()];
@@ -386,8 +353,7 @@ public class MainActivity extends AppCompatActivity {
             image.getPlanes()[1].getBuffer().get(u);
             image.getPlanes()[2].getBuffer().get(v);
 
-            byte[] nv21 =
-                    new byte[y.length + u.length + v.length];
+            byte[] nv21 = new byte[y.length + u.length + v.length];
 
             System.arraycopy(y, 0, nv21, 0, y.length);
             System.arraycopy(v, 0, nv21, y.length, v.length);
@@ -402,19 +368,17 @@ public class MainActivity extends AppCompatActivity {
                             null);
 
             yuv.compressToJpeg(
-                    new Rect(0, 0,
-                            image.getWidth(),
-                            image.getHeight()),
+                    new Rect(0, 0, image.getWidth(), image.getHeight()),
                     90,
-                    out);
+                    out
+            );
 
             byte[] bytes = out.toByteArray();
 
-            return android.graphics.BitmapFactory
-                    .decodeByteArray(bytes, 0, bytes.length);
+            return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
 
         } catch (Exception e) {
-
+            Log.e(TAG, "YUV to Bitmap conversion failed", e);
             return null;
         }
     }
@@ -436,10 +400,7 @@ public class MainActivity extends AppCompatActivity {
             startCamera();
 
         } else {
-
-            Toast.makeText(this,
-                    "Camera perm ission required",
-                    Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Camera permission required", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -447,13 +408,17 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-
         if (tts != null) {
+            tts.stop();
             tts.shutdown();
         }
 
         if (cameraExecutor != null) {
             cameraExecutor.shutdown();
+        }
+
+        if (tflite != null) {
+            tflite.close();
         }
 
         super.onDestroy();
